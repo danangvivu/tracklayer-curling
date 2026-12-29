@@ -20,7 +20,7 @@ save.unlocked ??= 0; save.trickStars ??= {}; save.stoneSet ??= 0; save.wins ??= 
 const persist = () => localStorage.setItem("tracklayer", JSON.stringify(save));
 
 // ---------- audio (generated, no files) ----------
-let AC = null, sweepGain = null;
+let AC = null, sweepGain = null, sweepFilt = null;
 function audio() {
   if (AC) return AC;
   try {
@@ -29,7 +29,7 @@ function audio() {
     const d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * 0.5;
     const src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
-    const filt = AC.createBiquadFilter(); filt.type = "bandpass"; filt.frequency.value = 900;
+    const filt = AC.createBiquadFilter(); filt.type = "bandpass"; filt.frequency.value = 900; sweepFilt = filt;
     sweepGain = AC.createGain(); sweepGain.gain.value = 0;
     src.connect(filt).connect(sweepGain).connect(AC.destination); src.start();
   } catch { AC = null; }
@@ -44,8 +44,26 @@ function tone(freq, dur, type = "sine", vol = 0.12, slide = 0) {
   g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
   o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + dur);
 }
-const clack = (p) => { tone(180 + p * 60, 0.09, "square", Math.min(0.2, 0.05 + p * 0.05), -120); tone(2400, 0.05, "triangle", 0.05); };
-const chime = () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, 0.35, "sine", 0.1), i * 110));
+function noiseBurst(dur, vol, freq, type = "bandpass") {
+  if (!audio()) return;
+  const len = Math.max(1, AC.sampleRate * dur), buf = AC.createBuffer(1, len, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = AC.createGain(); g.gain.setValueAtTime(vol, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
+  src.connect(f).connect(g).connect(AC.destination); src.start();
+}
+// Granite-on-granite: bright crack + low body thud, scaled by impact power.
+const clack = (p) => {
+  tone(150 + p * 55, 0.14, "sine", Math.min(0.3, 0.08 + p * 0.06), -90);
+  tone(2100 + p * 300, 0.06, "triangle", 0.07);
+  noiseBurst(0.07, Math.min(0.22, 0.05 + p * 0.05), 3200, "highpass");
+};
+const railHum = () => { tone(440, 0.35, "triangle", 0.07, 330); tone(880, 0.3, "sine", 0.045, 440); };
+const cheer = () => { noiseBurst(1.1, 0.10, 1100); noiseBurst(0.8, 0.06, 1800); };
+const chime = () => { [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, 0.35, "sine", 0.1), i * 110)); cheer(); };
 
 // ---------- coordinate mapping (broadcast perspective: hack far/small,
 // house near/large — the sheet is a trapezoid widening toward the house) --
@@ -66,7 +84,7 @@ const G = {
   aim: { angle: 0.01, power: 5.9, spin: 1 }, prediction: null, forecast: null,
   delivered: null, sweepLevel: 0, sweepFn: null, slideT: 0, hits: 0,
   message: "", messageT: 0, trick: null, trickStonesLeft: 0, ladderPage: 0, trickPage: 0,
-  particles: [], trail: [], buttons: [], mouse: { x: 0, y: 0, down: false, lastX: 0, lastY: 0, speed: 0 },
+  particles: [], trail: [], rings: [], shake: 0, slowT: 0, excite: 0, cam: { zoom: 1, fx: 640, fy: 378 }, buttons: [], mouse: { x: 0, y: 0, down: false, lastX: 0, lastY: 0, speed: 0 },
   drag: null, time: 0, shot: params.get("shot"),
 };
 const rival = () => RIVALS[G.rivalIdx];
@@ -186,8 +204,24 @@ function trickSuccess() {
 }
 
 // ---------- update ----------
-function update(dt) {
+function update(rawDt) {
+  // Impact slow-motion: a hard takeout briefly stretches time so the hit reads.
+  if (G.slowT > 0) G.slowT -= rawDt;
+  const dt = rawDt * (G.slowT > 0 ? 0.35 : 1);
   G.time += dt;
+  G.shake = Math.max(0, G.shake - rawDt * 26);
+  G.excite = Math.max(0, G.excite - rawDt * 0.55);
+  G.rings = G.rings.filter((r) => (r.t += rawDt * 2.4) < 1);
+  // Stones visibly rotate with their curl spin while they travel.
+  for (const st of G.end.stones) {
+    const sp = Math.hypot(st.vx || 0, st.vy || 0);
+    st.rot = (st.rot || 0) + (st.spin || 0) * sp * dt * 1.35;
+  }
+  // Sparkles drift up off a live rail so the lane feels slick, not painted.
+  if (G.end.rails.length && rng() < 0.55) {
+    const r = G.end.rails[Math.floor(rng() * G.end.rails.length)];
+    if (r.strength > 0.05) G.particles.push({ x: r.x, y: r.y, vx: 0, vy: -0.35, life: 0.7, colour: "#fde68a" });
+  }
   if (G.messageT > 0) G.messageT -= dt;
   G.particles = G.particles.filter((p) => (p.life -= dt) > 0);
   for (const p of G.particles) { p.x += p.vx * dt; p.y += p.vy * dt; }
@@ -200,13 +234,20 @@ function update(dt) {
       G.sweepLevel += (want - G.sweepLevel) * Math.min(1, dt * 7);
       sweep = G.sweepLevel;
     }
-    if (sweepGain) sweepGain.gain.value = sweep * 0.16;
+    if (sweepGain) { sweepGain.gain.value = sweep * 0.16; if (sweepFilt) sweepFilt.frequency.value = 650 + sweep * 900; }
     const steps = Math.max(1, Math.round(dt * 120));
     for (let i = 0; i < steps; i++) {
       const ev = step(G.end, sheet(), 1 / 120, sweep, G.delivered);
       for (const e of ev) {
-        if (e.type === "hit") { G.hits++; clack(e.power); burst(e.x, e.y, "#ffffff", 8); }
-        if (e.type === "rail") { say(`${teamName(e.team)} rides the rail!`); burst(e.x, e.y, "#fbbf24", 12); tone(520, 0.2, "triangle", 0.08, 240); }
+        if (e.type === "hit") {
+          G.hits++; clack(e.power);
+          burst(e.x, e.y, "#ffffff", 10 + Math.min(18, e.power * 6));
+          burst(e.x, e.y, "#bae6fd", 8);
+          G.rings.push({ x: e.x, y: e.y, t: 0, power: e.power });
+          G.shake = Math.min(7, 1.5 + e.power * 1.6);
+          if (e.power > 1.6) { G.slowT = 0.22; G.excite = 1; }
+        }
+        if (e.type === "rail") { say(`${teamName(e.team)} rides the rail!`); burst(e.x, e.y, "#fbbf24", 14); railHum(); G.excite = Math.max(G.excite, 0.55); }
         if (e.type === "out") say("Stone out of play.");
       }
     }
@@ -221,6 +262,16 @@ function update(dt) {
       finishDelivery();
     }
   } else if (sweepGain) sweepGain.gain.value = 0;
+  // Broadcast camera: eases toward the live stone and pushes in slightly
+  // as it nears the house; eases back out for aiming.
+  {
+    const live = G.phase === "sliding" && G.delivered && !G.delivered.out;
+    const [tx, ty] = live ? PT(G.delivered.x, G.delivered.y) : [640, 378];
+    const tz = live ? 1.03 + Math.max(0, G.delivered.x - 16) / 11 * 0.055 : 1;
+    const k = Math.min(1, rawDt * 2.6);
+    G.cam.fx += (tx - G.cam.fx) * k; G.cam.fy += (ty - G.cam.fy) * k;
+    G.cam.zoom += (tz - G.cam.zoom) * k;
+  }
   G.mouse.speed *= 0.8;
 }
 
@@ -306,13 +357,31 @@ function drawSheet() {
       const py = side < 0 ? 154 + cr() * (edgeY - 168) : edgeY + 14 + cr() * (580 - edgeY);
       if (side < 0 && (py > edgeY - 14 || py < 154)) continue;
       if (side > 0 && (py < edgeY + 14 || py > 588)) continue;
+      const bounce = G.excite > 0.02 ? Math.abs(Math.sin(G.time * 9 + i * 1.7)) * 5 * G.excite : 0;
+      const py2 = py - bounce;
       const r = (2.6 + cr() * 2.0) * (0.7 + D(gx) * 0.45);
       ctx.fillStyle = flagCols[(i + placed) % flagCols.length]; ctx.globalAlpha = 0.9;
-      ctx.beginPath(); ctx.arc(px, py + r * 0.8, r, 0, 7); ctx.fill();
-      ctx.fillStyle = "#e8bd93"; ctx.beginPath(); ctx.arc(px, py - r * 0.5, r * 0.58, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(px, py2 + r * 0.8, r, 0, 7); ctx.fill();
+      ctx.fillStyle = "#e8bd93"; ctx.beginPath(); ctx.arc(px, py2 - r * 0.5, r * 0.58, 0, 7); ctx.fill();
       placed++;
     }
     ctx.globalAlpha = 1;
+  }
+  // bunting strings + floodlight towers dressing the bowl
+  for (const [y0, sag] of [[138, 26], [586, -20]]) {
+    for (let i = 0; i < 44; i++) {
+      const t = i / 43, bx = 30 + t * 1220, by = y0 + Math.sin(t * Math.PI * 4) * 7 + sag * Math.sin(t * Math.PI);
+      ctx.fillStyle = flagCols[i % flagCols.length];
+      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 15, by + 2); ctx.lineTo(bx + 7, by + 17); ctx.closePath(); ctx.fill();
+    }
+  }
+  for (const fx of [70, 1210]) {
+    ctx.fillStyle = "#0b1c30"; ctx.fillRect(fx - 4, 150, 8, 120);
+    const glow = ctx.createRadialGradient(fx, 140, 4, fx, 140, 62);
+    glow.addColorStop(0, "rgba(254,249,195,0.5)"); glow.addColorStop(1, "rgba(254,249,195,0)");
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(fx, 140, 62, 0, 7); ctx.fill();
+    ctx.fillStyle = "#fef9c3";
+    for (let r2 = 0; r2 < 2; r2++) for (let c2 = 0; c2 < 3; c2++) { ctx.beginPath(); ctx.arc(fx - 13 + c2 * 13, 132 + r2 * 14, 5, 0, 7); ctx.fill(); }
   }
   // arena banner over the far stand (sheet name lives here, not on the ice)
   ctx.fillStyle = "#0f172a"; rr(150, 150, 640, 34, 10); ctx.fill();
@@ -375,14 +444,15 @@ function drawRails() {
     if (a.strength <= 0.05 || b.strength <= 0.05) continue;
     if (Math.hypot(b.x - a.x, b.y - a.y) > 1.1) continue;
     const [ax, ay] = PT(a.x, a.y), [bx, by] = PT(b.x, b.y), d = D(b.x);
-    for (const [w, c] of [[24, "rgba(245,158,11,0.20)"], [14, "rgba(251,191,36,0.48)"], [4.5, "rgba(255,255,255,0.8)"]]) {
+    const pulse = 0.82 + 0.18 * Math.sin(G.time * 5 - b.x * 0.9);
+    for (const [w, c] of [[27 * pulse, "rgba(245,158,11,0.20)"], [15, "rgba(251,191,36,0.52)"], [4.5, "rgba(255,255,255,0.85)"]]) {
       ctx.strokeStyle = c; ctx.lineWidth = w * d;
       ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     }
   }
   ctx.fillStyle = "rgba(180,83,9,0.9)";
   rails.forEach((r, i) => {
-    if (i % 4 !== 0 || r.strength <= 0.05) return;
+    if ((i + Math.floor(G.time * 9)) % 4 !== 0 || r.strength <= 0.05) return; // chevrons flow along the lane
     const [px, py] = PT(r.x, r.y), d = D(r.x);
     const ang = Math.atan2(r.dy * 58 * d, r.dx * 52);
     ctx.save(); ctx.translate(px, py); ctx.rotate(ang); ctx.scale(d, d);
@@ -392,13 +462,37 @@ function drawRails() {
 }
 
 function drawTrail() {
-  // Fading wake behind the live stone.
-  G.trail.forEach((p, i) => {
-    const [px, py] = PT(p.x, p.y), t = i / Math.max(1, G.trail.length);
-    ctx.globalAlpha = t * 0.35; ctx.fillStyle = "#f59e0b";
-    ctx.beginPath(); ctx.ellipse(px, py + 4, 15 * D(p.x) * t + 2, 6 * D(p.x) * t + 1, 0, 0, 7); ctx.fill();
-  });
-  ctx.globalAlpha = 1;
+  // Ribbon wake behind the live stone: tapering, glowing at the head.
+  if (G.trail.length < 2) return;
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  for (let i = 1; i < G.trail.length; i++) {
+    const a = G.trail[i - 1], b = G.trail[i], t = i / G.trail.length;
+    const [ax, ay] = PT(a.x, a.y), [bx, by] = PT(b.x, b.y);
+    ctx.strokeStyle = `rgba(245,158,11,${0.05 + t * 0.30})`;
+    ctx.lineWidth = (2 + t * 15) * D(b.x);
+    ctx.beginPath(); ctx.moveTo(ax, ay + 5); ctx.lineTo(bx, by + 5); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,255,255,${t * 0.35})`;
+    ctx.lineWidth = (1 + t * 4) * D(b.x);
+    ctx.beginPath(); ctx.moveTo(ax, ay + 3); ctx.lineTo(bx, by + 3); ctx.stroke();
+  }
+}
+function drawRings() {
+  // Expanding shockwave + ice shards at a stone-on-stone impact.
+  for (const r of G.rings) {
+    const [px, py] = PT(r.x, r.y), d = D(r.x), rad = (14 + r.t * 74) * d;
+    ctx.strokeStyle = `rgba(255,255,255,${0.85 * (1 - r.t)})`; ctx.lineWidth = 4.5 * (1 - r.t) + 1;
+    ctx.beginPath(); ctx.ellipse(px, py, rad, rad * 0.72, 0, 0, 7); ctx.stroke();
+    ctx.strokeStyle = `rgba(251,191,36,${0.7 * (1 - r.t)})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(px, py, rad * 0.68, rad * 0.5, 0, 0, 7); ctx.stroke();
+    ctx.strokeStyle = `rgba(186,230,253,${0.9 * (1 - r.t)})`; ctx.lineWidth = 2.4;
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2 + r.power;
+      ctx.beginPath();
+      ctx.moveTo(px + Math.cos(a) * rad * 0.45, py + Math.sin(a) * rad * 0.33);
+      ctx.lineTo(px + Math.cos(a) * rad * 0.85, py + Math.sin(a) * rad * 0.62);
+      ctx.stroke();
+    }
+  }
 }
 
 function drawStone(s, rPx = null) {
@@ -420,9 +514,17 @@ function drawStone(s, rPx = null) {
   ctx.fillStyle = colour; ctx.beginPath(); ctx.ellipse(px, py - r * 0.08, r * 0.62, r * 0.56, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = Math.max(2, r * 0.14);
   ctx.beginPath(); ctx.ellipse(px, py - r * 0.08, r * 0.4, r * 0.36, 0, -2.6, -0.5); ctx.stroke();
-  // handle bar across the top cap
+  // handle bar + cap studs rotate with the stone's curl spin
+  const rot = s.rot || 0, hx2 = Math.cos(rot), hy2 = Math.sin(rot) * 0.55;
   ctx.strokeStyle = "#1e293b"; ctx.lineWidth = Math.max(3, r * 0.22); ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(px - r * 0.3, py - r * 0.34); ctx.lineTo(px + r * 0.3, py - r * 0.34); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(px - hx2 * r * 0.32, py - r * 0.1 - hy2 * r * 0.32);
+  ctx.lineTo(px + hx2 * r * 0.32, py - r * 0.1 + hy2 * r * 0.32); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  for (let i = 0; i < 3; i++) {
+    const a = rot + i * 2.094;
+    ctx.beginPath(); ctx.arc(px + Math.cos(a) * r * 0.5, py - r * 0.08 + Math.sin(a) * r * 0.42, Math.max(1.8, r * 0.09), 0, 7); ctx.fill();
+  }
   ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.beginPath(); ctx.arc(px - r * 0.48, py - r * 0.52, r * 0.13, 0, 7); ctx.fill();
   if (s === G.delivered && G.phase === "sliding") {
     ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 3;
@@ -434,12 +536,13 @@ function drawPerson(px, py, colour, label, flip = 1, scale = 1, pose = "sweep") 
   // Broadcast curler, feet at (px,py). flip=+1 faces the house (sweepers),
   // -1 faces the hack (skips calling the shot, broom resting upright).
   const s = scale, lean = pose === "skip" ? flip * 0.04 : flip * 0.22;
+  if (pose === "sweep") py -= Math.abs(Math.sin(G.time * 13 + px * 0.05)) * 4 * s; // working the broom
   ctx.fillStyle = "rgba(15,23,42,0.30)";
   ctx.beginPath(); ctx.ellipse(px, py + 5 * s, 34 * s, 9 * s, 0, 0, 7); ctx.fill();
   const hipX = px, hipY = py - 50 * s;
   const shoX = hipX + Math.sin(lean) * 46 * s, shoY = hipY - Math.cos(lean) * 46 * s;
   // broom: shaft + brush head on the ice
-  const brushX = pose === "skip" ? px + flip * 26 * s : px + flip * 58 * s;
+  const brushX = pose === "skip" ? px + flip * 26 * s : px + flip * 58 * s + Math.sin(G.time * 26 + px * 0.05) * 9 * s;
   const handX = pose === "skip" ? px + flip * 24 * s : shoX + flip * 26 * s;
   const handY = pose === "skip" ? py - 58 * s : shoY + 34 * s;
   ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 5.5 * s; ctx.lineCap = "round";
@@ -569,7 +672,14 @@ function drawAim() {
 }
 
 function drawMatch() {
-  drawHud(); drawSheet(); drawRails(); drawTrail();
+  drawHud();
+  ctx.save();
+  const shx = G.shake ? (Math.random() * 2 - 1) * G.shake : 0;
+  const shy = G.shake ? (Math.random() * 2 - 1) * G.shake * 0.6 : 0;
+  ctx.translate(640 + shx, 378 + shy);
+  ctx.scale(G.cam.zoom, G.cam.zoom);
+  ctx.translate(-G.cam.fx, -G.cam.fy);
+  drawSheet(); drawRails(); drawTrail();
   const sc = scoreEnd(G.end);
   for (const s of G.end.stones) drawStone(s);
   if (sc.team !== -1 && G.phase !== "sliding") {
@@ -589,15 +699,20 @@ function drawMatch() {
   }
   if (G.phase === "sliding" && G.delivered && !G.delivered.out) {
     const ds = G.delivered, dc = ds.team === 0 ? STONE_SETS[save.stoneSet].a : STONE_SETS[save.stoneSet].b;
-    const [sw1x, sw1y] = PT(ds.x + 0.35, ds.y - 0.95), [sw2x, sw2y] = PT(ds.x + 0.35, ds.y + 0.95);
-    drawPerson(sw1x, sw1y, dc, "", 1, D(ds.x) * 0.95, "sweep");
-    drawPerson(sw2x, sw2y, dc, "", 1, D(ds.x) * 0.95, "sweep");
+    const [sw1x, sw1y] = PT(ds.x - 1.15, ds.y - 1.38), [sw2x, sw2y] = PT(ds.x - 1.15, ds.y + 1.38);
+    drawPerson(sw1x, sw1y, dc, "", 1, D(ds.x) * 0.78, "sweep");
+    drawPerson(sw2x, sw2y, dc, "", 1, D(ds.x) * 0.78, "sweep");
   }
-  drawBrush();
+  drawBrush(); drawRings();
   for (const p of G.particles) {
     ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.colour;
     const [ppx, ppy] = PT(p.x, p.y); ctx.beginPath(); ctx.arc(ppx, ppy, 3.4 * D(p.x), 0, 7); ctx.fill(); ctx.globalAlpha = 1;
   }
+  ctx.restore();
+  // soft vignette over the arena (screen space)
+  const vg = ctx.createRadialGradient(640, 370, 420, 640, 370, 860);
+  vg.addColorStop(0, "rgba(2,8,20,0)"); vg.addColorStop(1, "rgba(2,8,20,0.34)");
+  ctx.fillStyle = vg; ctx.fillRect(0, 96, W, 500);
   drawAim();
   if (G.phase === "sliding") {
     const sweep = G.sweepFn ? G.sweepFn(G.slideT, G.delivered) : G.sweepLevel;
@@ -612,8 +727,8 @@ function drawMatch() {
     ctx.fillStyle = "#eff6ff"; rr(660, 596, 276, 78, 14); ctx.fill();
     ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 2.5; rr(660, 596, 276, 78, 14); ctx.stroke();
     text("STOP SWEEPING", 678, 618, 17, "#1d4ed8", "left", 900);
-    text(`dies ~${Math.abs(stopNoSweep - HOUSE_X).toFixed(1)}m out`, 678, 642, 17, "#0f172a", "left", 800);
-    text("rail ends here", 678, 663, 14.5, "#475569", "left", 700);
+    text(ds && ds.x > HOUSE_X - 1.6 ? "in the house — stone away" : `dies ~${Math.abs(stopNoSweep - HOUSE_X).toFixed(1)}m out`, 678, 642, 17, "#0f172a", "left", 800);
+    text(ds && ds.x > HOUSE_X - 1.6 ? "rail ends at the button" : "rail ends here", 678, 663, 14.5, "#475569", "left", 700);
     ctx.fillStyle = "#fff7ed"; rr(950, 596, 286, 78, 14); ctx.fill();
     ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2.5; rr(950, 596, 286, 78, 14); ctx.stroke();
     text("KEEP SWEEPING", 968, 618, 17, "#b45309", "left", 900);
@@ -806,6 +921,7 @@ function setupShot(name) {
     putP(1, 23.85, 0.35); putP(0, 24.9, -0.95); putP(1, 20.4, 0.55); putP(0, 21.9, -1.35); putP(1, 22.6, 1.5);
     G.turn = 0; G.phase = "aim";
     G.aim = { angle: -0.04, power: 5.9, spin: 1 };
+    G.time = 2.3; G.excite = 0.45;
     say("End 2: Mensah sitting 1, his rail runs across. Ride it — or paint your own?");
     return;
   }
@@ -839,16 +955,23 @@ function setupShot(name) {
     return;
   }
   put(1, 24.15, -0.25); put(0, 24.75, 0.72); put(1, 23.15, 1.05); put(0, 20.7, -0.55); put(1, 21.6, 0.85);
-  // cover: stone mid-ride on the rail, brush down, decision on screen
-  G.turn = 0;
-  const s = { team: 0, x: 19.4, y: 0.62, vx: 2.6, vy: -0.35, spin: -1, onRail: true };
+  // cover: the takeout moment — your stone rides the rail into Hale's
+  // sitting stone, impact ring bursting, crowd up, decision on screen.
+  G.turn = 0; G.excite = 1; G.time = 3.7;
+  const s = { team: 0, x: 23.72, y: -0.02, vx: 2.9, vy: -0.3, spin: -1, onRail: true, rot: 1.2 };
   G.end.stones.push(s); G.delivered = s; G.phase = "sliding"; G.sweepLevel = 0.9; G.slideT = 2.4;
   G.sweepFn = () => 0.9;
+  G.rings.push({ x: 23.95, y: -0.14, t: 0.16, power: 2.4 });
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * Math.PI * 2;
+    G.particles.push({ x: 23.95 + Math.cos(a) * 0.35, y: -0.14 + Math.sin(a) * 0.3, vx: Math.cos(a), vy: Math.sin(a), life: 0.55 + (i % 5) * 0.09, colour: i % 3 ? "#ffffff" : "#bae6fd" });
+  }
+  G.cam = { zoom: 1.025, fx: 735, fy: 378 };
   for (let i = 0; i <= 26; i++) {
-    const t = i / 26, x = 14.6 + t * 4.8;
+    const t = i / 26, x = 17.8 + t * 5.9;
     G.trail.push({ x, y: Math.sin(((x - 12) / 11.6) * 2.4) * 1.05 * (1 - ((x - 12) / 11.6) * 0.75) });
   }
-  say("RIDING THE RAIL — Hale throws next, on your lane.");
+  say("TAKEOUT ON THE RAIL — Hale\u2019s stone out, your lane stays for his reply.");
 }
 
 // ---------- input ----------

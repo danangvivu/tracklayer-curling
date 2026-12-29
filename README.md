@@ -18,7 +18,7 @@ and the metres of rail you would hand the next thrower.
 24 rival skips on a paged ladder in 4 cups (each with a style, accuracy and
 sweep skill — the AI simulates candidate draws, guards, takeouts and
 rail-rides and prices the lane it would hand you), 12 sheets with different
-ice, 72 trick shots (216 stars), 144 end-medals, 16 stone sets, quick match and 2-player local. Broadcast-perspective sheet (hack far, house near and large), crowd stands, generated audio, no network, no build step.
+ice, 72 trick shots (216 stars), 144 end-medals, 16 stone sets, quick match and 2-player local. Broadcast-perspective sheet (hack far, house near and large) with a camera that pushes in on the live stone, crowd stands that bounce on a takeout, bunting and floodlights, stones that rotate with their curl, a glowing flowing rail with sparkles, ribbon wake, impact shockwaves with brief slow-motion and screen shake, and generated audio throughout — granite clack scaled by impact, sweep noise that rises with your brush, a rail hum when a stone catches the lane, crowd cheer on a score. No network, no build step.
 
 ## Run it
 
