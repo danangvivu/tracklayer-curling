@@ -18,7 +18,7 @@ and the metres of rail you would hand the next thrower.
 12 rival skips on a ladder (each with a style, accuracy and sweep skill — the
 AI simulates candidate draws, guards, takeouts and rail-rides and prices the
 lane it would hand you), 6 sheets with different ice, 36 trick shots (108 stars), 72 end-medals, 8 stone
-sets, quick match and 2-player local. Generated audio, no network, no build step.
+sets, quick match and 2-player local. Broadcast-perspective sheet (hack far, house near and large), crowd stands, generated audio, no network, no build step.
 
 ## Run it
 

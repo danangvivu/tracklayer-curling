@@ -47,11 +47,15 @@ function tone(freq, dur, type = "sine", vol = 0.12, slide = 0) {
 const clack = (p) => { tone(180 + p * 60, 0.09, "square", Math.min(0.2, 0.05 + p * 0.05), -120); tone(2400, 0.05, "triangle", 0.05); };
 const chime = () => [660, 880, 1320].forEach((f, i) => setTimeout(() => tone(f, 0.35, "sine", 0.1), i * 110));
 
-// ---------- coordinate mapping (broadcast broken scale: house end expanded) ----------
-const X = (x) => (x < 16 ? 36 + x * 33 : 564 + (x - 16) * 57);
-const Y = (y) => 378 + y * 57;
-const invX = (px) => (px < 564 ? (px - 36) / 33 : 16 + (px - 564) / 57);
-const invY = (py) => (py - 378) / 57;
+// ---------- coordinate mapping (broadcast perspective: hack far/small,
+// house near/large — the sheet is a trapezoid widening toward the house) --
+const CY = 378;                                  // sheet centre line, px
+const D = (x) => 0.5 + Math.max(0, Math.min(27.5, x)) / 27.5 * 0.82; // depth scale
+const X = (x) => (x < 16 ? 74 + x * 27.5 : 514 + (x - 16) * 63);
+const Y = (x, y) => CY + y * 58 * D(x);
+const PT = (x, y) => [X(x), Y(x, y)];
+const invX = (px) => (px < 514 ? (px - 74) / 27.5 : 16 + (px - 514) / 63);
+const invY = (px, py) => (py - CY) / (58 * D(invX(px)));
 
 // ---------- game state ----------
 const G = {
@@ -62,7 +66,7 @@ const G = {
   aim: { angle: 0.01, power: 5.9, spin: 1 }, prediction: null, forecast: null,
   delivered: null, sweepLevel: 0, sweepFn: null, slideT: 0, hits: 0,
   message: "", messageT: 0, trick: null, trickStonesLeft: 0,
-  particles: [], buttons: [], mouse: { x: 0, y: 0, down: false, lastX: 0, lastY: 0, speed: 0 },
+  particles: [], trail: [], buttons: [], mouse: { x: 0, y: 0, down: false, lastX: 0, lastY: 0, speed: 0 },
   drag: null, time: 0, shot: params.get("shot"),
 };
 const rival = () => RIVALS[G.rivalIdx];
@@ -109,7 +113,7 @@ function throwStone(angle, power, spin, sweepFn = null) {
   G.end.stones.push(stone);
   G.end.thrown[G.turn]++;
   if (G.mode === "trick") G.trickStonesLeft--;
-  G.delivered = stone; G.sweepFn = sweepFn; G.slideT = 0; G.hits = 0;
+  G.delivered = stone; G.sweepFn = sweepFn; G.slideT = 0; G.hits = 0; G.trail = [];
   G.phase = "sliding"; G.prediction = null; G.forecast = null;
   tone(320, 0.18, "sine", 0.06, 160);
 }
@@ -206,6 +210,10 @@ function update(dt) {
         if (e.type === "out") say("Stone out of play.");
       }
     }
+    if (G.delivered && !G.delivered.out) {
+      G.trail.push({ x: G.delivered.x, y: G.delivered.y });
+      if (G.trail.length > 90) G.trail.shift();
+    }
     if (sweep > 0.05 && G.delivered && !G.delivered.out) burst(G.delivered.x + 0.3, G.delivered.y, "#bae6fd", 2);
     if (!anyMoving(G.end) && G.slideT > 0.4) {
       if (sweepGain) sweepGain.gain.value = 0;
@@ -246,141 +254,227 @@ function scaleStrip() {
   text(SCALE_STRIP, W / 2, H - 17, 17, "#fbbf24", "center", 800);
 }
 
+function sheetPoly(expandY = 0, x0 = 0, x1 = 27.5) {
+  ctx.beginPath();
+  const pts = [PT(x0, -SIDE_Y - expandY), PT(x1, -SIDE_Y - expandY), PT(x1, SIDE_Y + expandY), PT(x0, SIDE_Y + expandY)];
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
 function drawSheet() {
   const sh = sheet();
-  const grad = ctx.createLinearGradient(0, 190, 0, 566);
-  grad.addColorStop(0, sh.ice); grad.addColorStop(1, "#ffffff");
-  ctx.fillStyle = "#94a3b8"; rr(18, 182, W - 36, 392, 26); ctx.fill();
-  ctx.fillStyle = grad; rr(26, 190, W - 52, 376, 20); ctx.fill();
-  // pebbled ice
-  ctx.fillStyle = "rgba(100,140,180,0.18)";
+  // arena bowl behind the sheet
+  const bg = ctx.createLinearGradient(0, 96, 0, 596);
+  bg.addColorStop(0, "#10263f"); bg.addColorStop(0.55, "#1d4a6b"); bg.addColorStop(1, "#0d2036");
+  ctx.fillStyle = bg; ctx.fillRect(0, 96, W, 500);
+  // spotlight cones onto the house
+  ctx.save(); ctx.globalAlpha = 0.10; ctx.fillStyle = "#fef9c3";
+  for (const sx of [240, 640, 1040]) {
+    ctx.beginPath(); ctx.moveTo(sx, 96); ctx.lineTo(X(HOUSE_X) - 190, CY + 150); ctx.lineTo(X(HOUSE_X) + 210, CY - 170); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // grandstand wedges filling both long sides, crowd in rows
+  const cr = mulberry(99);
+  const flagCols = ["#c94f4f", "#e0aa4e", "#4a7fc9", "#3d9b8f", "#8f7cc9", "#d9d4c5"];
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = side < 0 ? "#182c46" : "#14263c";
+    ctx.beginPath();
+    if (side < 0) {
+      ctx.moveTo(24, 146); ctx.lineTo(1256, 146); ctx.lineTo(1246, 184);
+      ctx.lineTo(760, 224); ctx.lineTo(360, 264); ctx.lineTo(64, 310); ctx.lineTo(24, 320);
+    } else {
+      ctx.moveTo(24, 594); ctx.lineTo(1256, 594); ctx.lineTo(1246, 572);
+      ctx.lineTo(760, 532); ctx.lineTo(360, 492); ctx.lineTo(64, 446); ctx.lineTo(24, 436);
+    }
+    ctx.closePath(); ctx.fill();
+    // tier lines
+    ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 3;
+    for (let t = 1; t <= 3; t++) {
+      ctx.beginPath();
+      for (let gx = 0; gx <= 27.5; gx += 2.75) {
+        const px = X(gx), py = Y(gx, side * (SIDE_Y + 0.34)) + side * t * 17;
+        if (gx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    let placed = 0;
+    for (let i = 0; i < 2600 && placed < 430; i++) {
+      const px = 34 + cr() * 1212;
+      const gx = Math.max(0, Math.min(27.5, invX(px)));
+      const edgeY = Y(gx, side * (SIDE_Y + 0.34));
+      const py = side < 0 ? 154 + cr() * (edgeY - 168) : edgeY + 14 + cr() * (580 - edgeY);
+      if (side < 0 && (py > edgeY - 14 || py < 154)) continue;
+      if (side > 0 && (py < edgeY + 14 || py > 588)) continue;
+      const r = (2.6 + cr() * 2.0) * (0.7 + D(gx) * 0.45);
+      ctx.fillStyle = flagCols[(i + placed) % flagCols.length]; ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.arc(px, py + r * 0.8, r, 0, 7); ctx.fill();
+      ctx.fillStyle = "#e8bd93"; ctx.beginPath(); ctx.arc(px, py - r * 0.5, r * 0.58, 0, 7); ctx.fill();
+      placed++;
+    }
+    ctx.globalAlpha = 1;
+  }
+  // arena banner over the far stand (sheet name lives here, not on the ice)
+  ctx.fillStyle = "#0f172a"; rr(150, 150, 640, 34, 10); ctx.fill();
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2; rr(150, 150, 640, 34, 10); ctx.stroke();
+  text(`${sh.name.toUpperCase()} SHEET · TRACKLAYER ARENA`, 470, 168, 19, "#fde68a", "center", 900);
+  // boards, then ice
+  ctx.fillStyle = sh.trim; sheetPoly(0.34, -0.7, 28.1); ctx.fill();
+  ctx.fillStyle = "#f8fafc"; sheetPoly(0.16, -0.35, 27.8); ctx.fill();
+  const grad = ctx.createLinearGradient(60, 0, W, 0);
+  grad.addColorStop(0, sh.ice); grad.addColorStop(0.55, "#f4fbff"); grad.addColorStop(1, "#ffffff");
+  ctx.fillStyle = grad; sheetPoly(0, 0, 27.5); ctx.fill();
+  ctx.save(); sheetPoly(0, 0, 27.5); ctx.clip();
+  // sheen bands + pebbled ice, sized by depth
+  ctx.globalAlpha = 0.08; ctx.fillStyle = "#ffffff";
+  for (const bx of [160, 500, 840]) {
+    ctx.beginPath(); ctx.moveTo(bx, 596); ctx.lineTo(bx + 170, 140); ctx.lineTo(bx + 300, 140); ctx.lineTo(bx + 130, 596); ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.fillStyle = "rgba(100,140,180,0.16)";
   const pr = mulberry(42);
-  for (let i = 0; i < 260; i++) { ctx.beginPath(); ctx.arc(40 + pr() * (W - 80), 200 + pr() * 356, 1.6, 0, 7); ctx.fill(); }
-  // centre line + hog + back lines
-  ctx.strokeStyle = "rgba(30,58,95,0.35)"; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(X(0.4), Y(0)); ctx.lineTo(X(27.2), Y(0)); ctx.stroke();
-  ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.moveTo(X(HOG_X), Y(-SIDE_Y)); ctx.lineTo(X(HOG_X), Y(SIDE_Y)); ctx.stroke();
-  text("HOG LINE", X(HOG_X) + 44, Y(SIDE_Y) + 16, 13, "#dc2626", "left", 800);
-  ctx.strokeStyle = "rgba(30,58,95,0.5)"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(X(26.4), Y(-SIDE_Y)); ctx.lineTo(X(26.4), Y(SIDE_Y)); ctx.stroke();
-  // house rings (ellipse under broken scale, near-circular at the house)
-  const hx = X(HOUSE_X), hy = Y(0);
-  const rings = [[HOUSE_R, "#2563eb"], [1.22, "#ffffff"], [0.61, "#dc2626"], [0.2, "#ffffff"]];
-  for (const [r, c] of rings) {
+  for (let i = 0; i < 240; i++) {
+    const gx = pr() * 27.5, gy = (pr() * 2 - 1) * SIDE_Y;
+    const [px, py] = PT(gx, gy);
+    ctx.beginPath(); ctx.arc(px, py, 1.7 * D(gx), 0, 7); ctx.fill();
+  }
+  // centre line, hog line, tee + back lines
+  ctx.strokeStyle = "rgba(30,58,95,0.30)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(...PT(0.4, 0)); ctx.lineTo(...PT(27.2, 0)); ctx.stroke();
+  ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 6; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(...PT(HOG_X, -SIDE_Y)); ctx.lineTo(...PT(HOG_X, SIDE_Y)); ctx.stroke();
+  ctx.strokeStyle = "rgba(30,58,95,0.45)"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(...PT(26.4, -SIDE_Y)); ctx.lineTo(...PT(26.4, SIDE_Y)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(...PT(HOUSE_X, -SIDE_Y)); ctx.lineTo(...PT(HOUSE_X, SIDE_Y)); ctx.stroke();
+  // house rings as perspective ellipses — big and near
+  const [hx, hy] = PT(HOUSE_X, 0);
+  for (const [r, c] of [[HOUSE_R, "#2563eb"], [1.22, "#ffffff"], [0.61, "#dc2626"], [0.2, "#ffffff"]]) {
     ctx.fillStyle = c; ctx.beginPath();
-    ctx.ellipse(hx, hy, r * 57, r * 57, 0, 0, 7); ctx.fill();
+    ctx.ellipse(hx, hy, r * 63, r * 58 * D(HOUSE_X), 0, 0, 7); ctx.fill();
     ctx.strokeStyle = "rgba(15,23,42,0.25)"; ctx.lineWidth = 1.5; ctx.stroke();
   }
+  // far house at the delivery end, small with distance
+  const [fhx, fhy] = PT(2.9, 0);
+  for (const [r, c] of [[HOUSE_R, "rgba(37,99,235,0.55)"], [1.22, "rgba(255,255,255,0.8)"], [0.61, "rgba(220,38,38,0.55)"], [0.2, "#ffffff"]]) {
+    ctx.fillStyle = c; ctx.beginPath();
+    ctx.ellipse(fhx, fhy, r * 27.5, r * 58 * D(2.9), 0, 0, 7); ctx.fill();
+  }
+  ctx.restore();
   // hack
-  ctx.fillStyle = "#334155"; rr(X(HACK_X) - 16, Y(0) - 26, 10, 52, 4); ctx.fill();
-  text(sheet().name.toUpperCase() + " SHEET", 44, 214, 15, sh.trim, "left", 800);
-  text(sheet().note, 44, 236, 14, "#475569", "left", 600);
-  // painted ice ads + distance markers fill the sheet like a real rink
-  ctx.save(); ctx.globalAlpha = 0.13;
-  text("TRACKLAYER", 330, 300, 54, sh.trim, "center", 900);
-  text("PAINT THE LANE", 330, 470, 34, sh.trim, "center", 900);
-  ctx.restore();
-  // arena dressing: sheen bands, banner flags along both boards, crowd dots
-  ctx.save(); ctx.globalAlpha = 0.07; ctx.fillStyle = "#ffffff";
-  for (const bx of [180, 520, 860]) { ctx.beginPath(); ctx.moveTo(bx, 566); ctx.lineTo(bx + 150, 190); ctx.lineTo(bx + 260, 190); ctx.lineTo(bx + 110, 566); ctx.closePath(); ctx.fill(); }
-  ctx.restore();
-  const flagCols = ["#e23b3b", "#f6c453", "#2563eb", "#0e9594", "#7c3aed", "#db2777"];
-  for (let i = 0; i < 30; i++) {
-    const fx = 48 + i * 41;
-    ctx.fillStyle = flagCols[i % flagCols.length];
-    ctx.beginPath(); ctx.moveTo(fx, 192); ctx.lineTo(fx + 30, 192); ctx.lineTo(fx + 15, 214); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(fx, 564); ctx.lineTo(fx + 30, 564); ctx.lineTo(fx + 15, 542); ctx.closePath(); ctx.fill();
-  }
-  const cr = mulberry(99);
-  for (let i = 0; i < 90; i++) {
-    ctx.fillStyle = flagCols[i % flagCols.length]; ctx.globalAlpha = 0.55;
-    ctx.beginPath(); ctx.arc(36 + cr() * (W - 72), i % 2 ? 200 + cr() * 8 : 548 + cr() * 8, 3.2, 0, 7); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = "rgba(30,58,95,0.45)";
-  for (const m of [10, 20]) {
-    ctx.fillRect(X(m), Y(-SIDE_Y), 2, 14); ctx.fillRect(X(m), Y(SIDE_Y) - 14, 2, 14);
-    text(m + "m", X(m), Y(SIDE_Y) + 16, 13, "#64748b", "center", 700);
-  }
-  // rail legend, top-right of the ice
-  ctx.fillStyle = "rgba(255,247,237,0.92)"; rr(872, 202, 368, 40, 10); ctx.fill();
-  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 8; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(892, 222); ctx.lineTo(952, 222); ctx.stroke();
-  text("= RAIL: stones ride it, both teams", 964, 223, 16, "#92400e", "left", 800);
-  // end-by-end mini table, bottom-left of the ice
-  if (G.endScores.length) {
-    ctx.fillStyle = "rgba(15,23,42,0.85)"; rr(40, 466, 300, 88, 12); ctx.fill();
-    text("ENDS   " + G.endScores.map((e) => e.end).join("    "), 58, 486, 15, "#93c5fd", "left", 800);
-    text(teamName(0).slice(0, 4) + "    " + G.endScores.map((e) => (e.team === 0 ? e.points : "·")).join("    "), 58, 510, 16, "#ffffff", "left", 800);
-    text(teamName(1).slice(0, 4) + "    " + G.endScores.map((e) => (e.team === 1 ? e.points : "·")).join("    "), 58, 534, 16, "#fde68a", "left", 800);
-  }
+  const [hackX, hackY] = PT(HACK_X, 0);
+  ctx.fillStyle = "#334155"; rr(hackX - 14, hackY - 16, 8, 32, 4); ctx.fill();
 }
 
 function drawRails() {
-  // Rails: one glowing lane per contiguous run, amber core, chevrons showing
-  // the direction stones get pulled. Both teams' rails look the same on
-  // purpose — a rail belongs to nobody.
+  // One glowing lane, width growing with depth; chevrons show the pull
+  // direction. Both teams' rails look the same — a rail belongs to nobody.
   const rails = G.end.rails;
   if (!rails.length) return;
   ctx.lineCap = "round"; ctx.lineJoin = "round";
-  for (const pass of [[26, "rgba(245,158,11,0.20)"], [15, "rgba(251,191,36,0.45)"], [5, "rgba(255,255,255,0.75)"]]) {
-    ctx.strokeStyle = pass[1]; ctx.lineWidth = pass[0];
-    ctx.beginPath();
-    let pen = false, prev = null;
-    for (const r of rails) {
-      if (r.strength <= 0.05) { pen = false; continue; }
-      if (!pen || (prev && Math.hypot(r.x - prev.x, r.y - prev.y) > 1.1)) ctx.moveTo(X(r.x), Y(r.y));
-      else ctx.lineTo(X(r.x), Y(r.y));
-      pen = true; prev = r;
+  for (let i = 1; i < rails.length; i++) {
+    const a = rails[i - 1], b = rails[i];
+    if (a.strength <= 0.05 || b.strength <= 0.05) continue;
+    if (Math.hypot(b.x - a.x, b.y - a.y) > 1.1) continue;
+    const [ax, ay] = PT(a.x, a.y), [bx, by] = PT(b.x, b.y), d = D(b.x);
+    for (const [w, c] of [[24, "rgba(245,158,11,0.20)"], [14, "rgba(251,191,36,0.48)"], [4.5, "rgba(255,255,255,0.8)"]]) {
+      ctx.strokeStyle = c; ctx.lineWidth = w * d;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     }
-    ctx.stroke();
   }
   ctx.fillStyle = "rgba(180,83,9,0.9)";
   rails.forEach((r, i) => {
     if (i % 4 !== 0 || r.strength <= 0.05) return;
-    const px = X(r.x), py = Y(r.y), a = Math.atan2(r.dy * 57, r.dx * 45);
-    ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+    const [px, py] = PT(r.x, r.y), d = D(r.x);
+    const ang = Math.atan2(r.dy * 58 * d, r.dx * 52);
+    ctx.save(); ctx.translate(px, py); ctx.rotate(ang); ctx.scale(d, d);
     ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
     ctx.restore();
   });
 }
 
-function drawStone(s, rPx = 19) {
+function drawTrail() {
+  // Fading wake behind the live stone.
+  G.trail.forEach((p, i) => {
+    const [px, py] = PT(p.x, p.y), t = i / Math.max(1, G.trail.length);
+    ctx.globalAlpha = t * 0.35; ctx.fillStyle = "#f59e0b";
+    ctx.beginPath(); ctx.ellipse(px, py + 4, 15 * D(p.x) * t + 2, 6 * D(p.x) * t + 1, 0, 0, 7); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawStone(s, rPx = null) {
   if (s.out) return;
   const set = STONE_SETS[save.stoneSet];
   const colour = s.team === 0 ? set.a : set.b;
-  const px = X(s.x), py = Y(s.y);
+  const [px, py] = PT(s.x, s.y);
+  const r = rPx ?? Math.max(12, 21 * D(s.x));
+  // shadow + ice reflection
   ctx.fillStyle = "rgba(15,23,42,0.28)";
-  ctx.beginPath(); ctx.ellipse(px + 3, py + 6, rPx, rPx * 0.82, 0, 0, 7); ctx.fill();
-  const g = ctx.createRadialGradient(px - 6, py - 7, 3, px, py, rPx);
-  g.addColorStop(0, "#f8fafc"); g.addColorStop(0.55, "#cbd5e1"); g.addColorStop(1, "#64748b");
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, rPx, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(px + 4, py + r * 0.55, r * 1.02, r * 0.42, 0, 0, 7); ctx.fill();
+  ctx.globalAlpha = 0.18; ctx.fillStyle = colour;
+  ctx.beginPath(); ctx.ellipse(px, py + r * 1.05, r * 0.8, r * 0.3, 0, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+  const g = ctx.createRadialGradient(px - r * 0.35, py - r * 0.4, r * 0.15, px, py, r);
+  g.addColorStop(0, "#ffffff"); g.addColorStop(0.55, "#dbe5ef"); g.addColorStop(1, "#7d8fa3");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(px, py, r, r * 0.92, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = "#334155"; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(px, py, rPx * 0.62, 0, 7); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(px, py, rPx * 0.4, -0.4, 2.4); ctx.stroke();
-  ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 7); ctx.fill();
+  ctx.fillStyle = colour; ctx.beginPath(); ctx.ellipse(px, py - r * 0.08, r * 0.62, r * 0.56, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = Math.max(2, r * 0.14);
+  ctx.beginPath(); ctx.ellipse(px, py - r * 0.08, r * 0.4, r * 0.36, 0, -2.6, -0.5); ctx.stroke();
+  // handle bar across the top cap
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = Math.max(3, r * 0.22); ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(px - r * 0.3, py - r * 0.34); ctx.lineTo(px + r * 0.3, py - r * 0.34); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.beginPath(); ctx.arc(px - r * 0.48, py - r * 0.52, r * 0.13, 0, 7); ctx.fill();
   if (s === G.delivered && G.phase === "sliding") {
     ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(px, py, rPx + 6 + Math.sin(G.time * 8) * 2, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(px, py, r + 7 + Math.sin(G.time * 8) * 2, (r + 7) * 0.92, 0, 0, 7); ctx.stroke();
   }
 }
 
-function drawPerson(px, py, colour, label, broomAngle = 0.7) {
-  // Top-down curler: shoulders, head, cap, broom — the people on the sheet.
-  ctx.fillStyle = "rgba(15,23,42,0.25)";
-  ctx.beginPath(); ctx.ellipse(px + 3, py + 8, 20, 12, 0, 0, 7); ctx.fill();
-  ctx.strokeStyle = "#92400e"; ctx.lineWidth = 5; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(px, py);
-  ctx.lineTo(px + Math.cos(broomAngle) * 52, py + Math.sin(broomAngle) * 52); ctx.stroke();
-  ctx.fillStyle = colour; ctx.beginPath(); ctx.ellipse(px, py, 19, 15, 0, 0, 7); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = "#f2c79b"; ctx.beginPath(); ctx.arc(px, py - 2, 9.5, 0, 7); ctx.fill();
-  ctx.fillStyle = colour; ctx.beginPath(); ctx.arc(px, py - 5, 9.5, Math.PI, 0); ctx.fill();
+function drawPerson(px, py, colour, label, flip = 1, scale = 1, pose = "sweep") {
+  // Broadcast curler, feet at (px,py). flip=+1 faces the house (sweepers),
+  // -1 faces the hack (skips calling the shot, broom resting upright).
+  const s = scale, lean = pose === "skip" ? flip * 0.04 : flip * 0.22;
+  ctx.fillStyle = "rgba(15,23,42,0.30)";
+  ctx.beginPath(); ctx.ellipse(px, py + 5 * s, 34 * s, 9 * s, 0, 0, 7); ctx.fill();
+  const hipX = px, hipY = py - 50 * s;
+  const shoX = hipX + Math.sin(lean) * 46 * s, shoY = hipY - Math.cos(lean) * 46 * s;
+  // broom: shaft + brush head on the ice
+  const brushX = pose === "skip" ? px + flip * 26 * s : px + flip * 58 * s;
+  const handX = pose === "skip" ? px + flip * 24 * s : shoX + flip * 26 * s;
+  const handY = pose === "skip" ? py - 58 * s : shoY + 34 * s;
+  ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 5.5 * s; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(handX, handY - 14 * s); ctx.lineTo(brushX, py - 9 * s); ctx.stroke();
+  ctx.fillStyle = "#f59e0b"; rr(brushX - 21 * s, py - 13 * s, 42 * s, 12 * s, 5 * s); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  for (let i = -14; i <= 14; i += 7) ctx.fillRect(brushX + i * s, py - 2 * s, 3 * s, 4 * s);
+  // legs in dark trousers, white shoes
+  ctx.strokeStyle = "#22314a"; ctx.lineWidth = 13 * s; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(hipX - 5 * s, hipY); ctx.lineTo(px - flip * 20 * s, py - 6 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(hipX + 6 * s, hipY); ctx.lineTo(px + flip * 22 * s, py - 6 * s); ctx.stroke();
+  ctx.fillStyle = "#f8fafc";
+  ctx.beginPath(); ctx.ellipse(px - flip * 23 * s, py - 4 * s, 12 * s, 5.5 * s, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(px + flip * 25 * s, py - 4 * s, 12 * s, 5.5 * s, 0, 0, 7); ctx.fill();
+  // jacket: rounded torso leaning from the hips
+  ctx.save(); ctx.translate(hipX, hipY); ctx.rotate(lean);
+  ctx.fillStyle = colour; rr(-17 * s, -50 * s, 34 * s, 56 * s, 13 * s); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 2.5 * s; rr(-17 * s, -50 * s, 34 * s, 56 * s, 13 * s); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillRect(-17 * s, -16 * s, 34 * s, 6 * s);
+  ctx.restore();
+  // arm reaching to the broom, skin hand
+  ctx.strokeStyle = colour; ctx.lineWidth = 10.5 * s; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(shoX, shoY + 6 * s); ctx.lineTo(handX, handY); ctx.stroke();
+  ctx.fillStyle = "#f2c79b"; ctx.beginPath(); ctx.arc(handX, handY, 6.5 * s, 0, 7); ctx.fill();
+  // head + cap with brim toward facing direction
+  const headX = shoX + flip * 5 * s, headY = shoY - 17 * s;
+  ctx.fillStyle = "#f2c79b"; ctx.beginPath(); ctx.arc(headX, headY, 14 * s, 0, 7); ctx.fill();
+  ctx.fillStyle = colour;
+  ctx.beginPath(); ctx.arc(headX, headY - 3 * s, 14.5 * s, Math.PI, 0); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(headX + flip * 16 * s, headY - 6 * s, 11 * s, 4.5 * s, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#1e293b"; ctx.beginPath(); ctx.arc(headX + flip * 8 * s, headY + 1 * s, 2.2 * s, 0, 7); ctx.fill();
   if (label) {
-    ctx.fillStyle = "rgba(15,23,42,0.82)"; rr(px - 52, py + 20, 104, 24, 8); ctx.fill();
-    text(label, px, py + 33, 13.5, "#ffffff", "center", 800);
+    const w = Math.max(92, label.length * 9.5);
+    ctx.fillStyle = "rgba(15,23,42,0.88)"; rr(px - w / 2, py + 11 * s, w, 25, 8); ctx.fill();
+    text(label, px, py + 11 * s + 13, 14, "#ffffff", "center", 800);
   }
 }
 
@@ -388,19 +482,19 @@ function drawBrush() {
   if (G.phase !== "sliding" || !G.delivered || G.delivered.out) return;
   const s = G.delivered, sp = Math.hypot(s.vx, s.vy);
   if (sp < 0.05) return;
-  const ux = s.vx / sp, uy = s.vy / sp;
-  const bx = X(s.x + ux * 0.55), by = Y(s.y + uy * 0.55);
   const sweep = G.sweepFn ? G.sweepFn(G.slideT, s) : G.sweepLevel;
-  const wig = Math.sin(G.time * 26) * (4 + sweep * 10);
-  ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(uy, ux) + Math.PI / 2);
-  ctx.strokeStyle = "#92400e"; ctx.lineWidth = 6; ctx.lineCap = "round";
-  ctx.beginPath(); ctx.moveTo(wig, 0); ctx.lineTo(wig + 34, -64); ctx.stroke();
-  ctx.fillStyle = sweep > 0.05 ? "#f59e0b" : "#64748b";
-  rr(wig - 38, -9, 76, 18, 7); ctx.fill();
-  ctx.fillStyle = "rgba(255,255,255,0.9)";
-  for (let i = -24; i <= 24; i += 8) ctx.fillRect(wig + i, 6, 3, 7);
-  ctx.restore();
-  if (sweep > 0.05) { ctx.fillStyle = "rgba(255,247,237,0.95)"; rr(bx - 78, by - 84, 156, 30, 9); ctx.fill(); text("LAYING RAIL…", bx, by - 68, 16, "#b45309", "center", 900); }
+  if (sweep <= 0.05) return;
+  // spray of ice crystals where the brushes work, ahead of the stone
+  const ux = s.vx / sp, uy = s.vy / sp;
+  const [bx, by] = PT(s.x + ux * 0.6, s.y + uy * 0.6);
+  const d = D(s.x), wig = Math.sin(G.time * 26) * 6 * d;
+  ctx.fillStyle = "rgba(186,230,253,0.9)";
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI - Math.PI / 2;
+    ctx.beginPath();
+    ctx.arc(bx + wig + Math.cos(a) * 34 * d, by + Math.sin(a) * 16 * d - 6 * d, 2.6 * d, 0, 7);
+    ctx.fill();
+  }
 }
 
 function drawHud() {
@@ -413,7 +507,7 @@ function drawHud() {
   text(mid, W / 2 + 60, 36, 27, "#ffffff", "center", 900);
   const sub = G.mode === "trick"
     ? `Stones left: ${G.trickStonesLeft} · rail laid ${G.end.railMetres[0].toFixed(1)}m`
-    : `HAMMER: ${teamName(G.hammer)} · stones ${stonesLeft(0)}–${stonesLeft(1)} · rail laid ${G.end.railMetres[0].toFixed(1)}m / ${G.end.railMetres[1].toFixed(1)}m · rides ${G.end.railRides[0]}–${G.end.railRides[1]}`;
+    : `HAMMER ${teamName(G.hammer)} · rail ${G.end.railMetres[0].toFixed(0)}m/${G.end.railMetres[1].toFixed(0)}m · rides ${G.end.railRides[0]}–${G.end.railRides[1]}`;
   text(sub, W / 2 + 60, 68, 17, "#93c5fd", "center", 700);
   // stone pips
   for (let t = 0; t < 2; t++) {
@@ -435,14 +529,17 @@ function drawAim() {
   if (!G.prediction) G.prediction = predictPath(G.end, sheet(), G.turn, G.aim.angle, G.aim.power, G.aim.spin);
   ctx.fillStyle = "rgba(15,23,42,0.75)";
   G.prediction.pts.forEach((p, i) => {
-    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), i % 2 ? 3.4 : 4.6, 0, 7); ctx.fill();
+    const [px, py] = PT(p.x, p.y);
+    ctx.beginPath(); ctx.arc(px, py, (i % 2 ? 3.2 : 4.6) * D(p.x), 0, 7); ctx.fill();
   });
   const rest = G.prediction.rest;
-  ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(X(rest.x), Y(rest.y), 20, 0, 7); ctx.stroke();
-  text("no-sweep rest", X(rest.x) - 64, Y(rest.y) - 42, 15, "#dc2626", "center", 800);
+  const [rx, ry] = PT(rest.x, rest.y);
+  ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 3.5;
+  ctx.beginPath(); ctx.ellipse(rx, ry, 24 * D(rest.x), 22 * D(rest.x), 0, 0, 7); ctx.stroke();
+  ctx.fillStyle = "#2563eb"; ctx.beginPath(); ctx.arc(rx - 30 * D(rest.x), ry - 30 * D(rest.x), 13, 0, 7); ctx.fill();
+  text("1", rx - 30 * D(rest.x), ry - 29 * D(rest.x), 16, "#ffffff", "center", 900);
   // ghost stone at hack + power meter + decision card
-  drawStone({ team: G.turn, x: HACK_X, y: 0 }, 19);
+  drawStone({ team: G.turn, x: HACK_X, y: 0 });
   const px = 44, py = 596;
   ctx.fillStyle = "#0f172a"; rr(px, py, 434, 78, 14); ctx.fill();
   text(`POWER ${G.aim.power.toFixed(1)}  ·  CURL ${G.aim.spin > 0 ? "↷ right" : "↶ left"} (Q/E)`, px + 18, py + 24, 18, "#ffffff", "left", 800);
@@ -456,45 +553,50 @@ function drawAim() {
   ctx.fillStyle = "#eff6ff"; rr(492, py, 362, 78, 14); ctx.fill();
   ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 2.5; rr(492, py, 362, 78, 14); ctx.stroke();
   text("① NO SWEEP", 512, py + 20, 18, "#1d4ed8", "left", 900);
-  text(`rests ${fc.noSweep.buttonDist.toFixed(2)}m from button · ${sitTxt(fc.noSweep)}`, 512, py + 44, 15.5, "#0f172a", "left", 800);
-  text("no rail laid — next thrower gets bare ice", 512, py + 65, 15, "#475569", "left", 700);
+  text(`${fc.noSweep.buttonDist.toFixed(2)}m out · ${sitTxt(fc.noSweep)}`, 512, py + 44, 17, "#0f172a", "left", 800);
+  text("no rail — bare ice for the next thrower", 512, py + 65, 15, "#475569", "left", 700);
   ctx.fillStyle = "#fff7ed"; rr(868, py, 368, 78, 14); ctx.fill();
   ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2.5; rr(868, py, 368, 78, 14); ctx.stroke();
   text("② SWEEP HARD (hold + wiggle)", 888, py + 20, 18, "#b45309", "left", 900);
-  text(`+${fc.carry.toFixed(1)}m carry · ${fc.sweepHard.buttonDist.toFixed(2)}m out · ${sitTxt(fc.sweepHard)}`, 888, py + 44, 15.5, "#0f172a", "left", 800);
-  text(`lays ${fc.sweepHard.railLaid.toFixed(1)}m rail past hog — ${opp} rides it next`, 888, py + 65, 14.5, "#92400e", "left", 800);
+  text(`+${fc.carry.toFixed(1)}m carry · ${fc.sweepHard.buttonDist.toFixed(2)}m out · ${sitTxt(fc.sweepHard)}`, 888, py + 44, 16, "#0f172a", "left", 800);
+  text(`lays ${fc.sweepHard.railLaid.toFixed(1)}m rail — ${opp} rides it next`, 888, py + 65, 15.5, "#92400e", "left", 800);
   // sweep-hard rest marker on the ice
-  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 3; ctx.setLineDash([5, 4]);
-  ctx.beginPath(); ctx.arc(X(fc.sweepHard.rest.x), Y(fc.sweepHard.rest.y), 20, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-  text("sweep-hard rest", X(fc.sweepHard.rest.x) + 78, Y(fc.sweepHard.rest.y) + 30, 15, "#b45309", "center", 800);
+  const [fx, fy] = PT(fc.sweepHard.rest.x, fc.sweepHard.rest.y);
+  ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 3.5; ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.ellipse(fx, fy, 24 * D(fc.sweepHard.rest.x), 22 * D(fc.sweepHard.rest.x), 0, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#f59e0b"; ctx.beginPath(); ctx.arc(fx + 32 * D(fc.sweepHard.rest.x), fy + 30 * D(fc.sweepHard.rest.x), 13, 0, 7); ctx.fill();
+  text("2", fx + 32 * D(fc.sweepHard.rest.x), fy + 30 * D(fc.sweepHard.rest.x) + 1, 16, "#ffffff", "center", 900);
 }
 
 function drawMatch() {
-  drawHud(); drawSheet(); drawRails();
+  drawHud(); drawSheet(); drawRails(); drawTrail();
   const sc = scoreEnd(G.end);
   for (const s of G.end.stones) drawStone(s);
   if (sc.team !== -1 && G.phase !== "sliding") {
     for (const s of sc.counting) {
-      ctx.strokeStyle = "#16a34a"; ctx.lineWidth = 3; ctx.setLineDash([6, 5]);
-      ctx.beginPath(); ctx.arc(X(s.x), Y(s.y), 26, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      const [px, py] = PT(s.x, s.y);
+      ctx.strokeStyle = "#16a34a"; ctx.lineWidth = 3.5; ctx.setLineDash([7, 6]);
+      ctx.beginPath(); ctx.ellipse(px, py, 30 * D(s.x), 28 * D(s.x), 0, 0, 7); ctx.stroke(); ctx.setLineDash([]);
     }
-    ctx.fillStyle = "rgba(21,128,61,0.92)"; rr(688, 204, 168, 36, 10); ctx.fill();
-    text(`${teamName(sc.team)} sitting ${sc.points}`, 772, 223, 18, "#ffffff", "center", 900);
+    ctx.fillStyle = "rgba(21,128,61,0.94)"; rr(824, 150, 190, 36, 10); ctx.fill();
+    text(`${teamName(sc.team)} sitting ${sc.points}`, 919, 169, 18, "#ffffff", "center", 900);
   }
   // skips calling the shot at the house + sweepers flanking the live stone
   if (G.mode !== "trick") {
-    drawPerson(X(26.9), Y(-1.9), STONE_SETS[save.stoneSet].b, teamName(1) + " (skip)", 2.6);
-    drawPerson(X(26.9), Y(1.9), STONE_SETS[save.stoneSet].a, teamName(0) + " (skip)", -2.6);
+    const [sk1x, sk1y] = PT(26.35, -1.95), [sk0x, sk0y] = PT(26.35, 1.95);
+    drawPerson(sk1x, sk1y, STONE_SETS[save.stoneSet].b, teamName(1) + " · skip", -1, D(26.35) * 0.85, "skip");
+    drawPerson(sk0x, sk0y, STONE_SETS[save.stoneSet].a, teamName(0) + " · skip", -1, D(26.35) * 0.85, "skip");
   }
   if (G.phase === "sliding" && G.delivered && !G.delivered.out) {
     const ds = G.delivered, dc = ds.team === 0 ? STONE_SETS[save.stoneSet].a : STONE_SETS[save.stoneSet].b;
-    drawPerson(X(ds.x + 0.5), Y(ds.y - 0.85), dc, "", 0.4);
-    drawPerson(X(ds.x + 0.5), Y(ds.y + 0.85), dc, "", -0.4);
+    const [sw1x, sw1y] = PT(ds.x + 0.35, ds.y - 0.95), [sw2x, sw2y] = PT(ds.x + 0.35, ds.y + 0.95);
+    drawPerson(sw1x, sw1y, dc, "", 1, D(ds.x) * 0.95, "sweep");
+    drawPerson(sw2x, sw2y, dc, "", 1, D(ds.x) * 0.95, "sweep");
   }
   drawBrush();
   for (const p of G.particles) {
     ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.colour;
-    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 3.4, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    const [ppx, ppy] = PT(p.x, p.y); ctx.beginPath(); ctx.arc(ppx, ppy, 3.4 * D(p.x), 0, 7); ctx.fill(); ctx.globalAlpha = 1;
   }
   drawAim();
   if (G.phase === "sliding") {
@@ -503,19 +605,19 @@ function drawMatch() {
     const stopNoSweep = ds ? ds.x + dsp * dsp / (2 * sheet().friction) : 0;
     const stopSweep = ds ? ds.x + dsp * dsp / (2 * sheet().friction * 0.45) : 0;
     ctx.fillStyle = "#0f172a"; rr(44, 596, 600, 78, 14); ctx.fill();
-    text(isHumanTurn() || G.mode === "2p" ? "HOLD mouse / SPACE + wiggle to sweep — painting rail" : `${rival().name} sweeps — that rail outlives this stone`, 64, 618, 18, "#ffffff", "left", 800);
+    text(isHumanTurn() || G.mode === "2p" ? "HOLD + wiggle to sweep — painting rail" : `${rival().name} sweeps — the rail outlives this stone`, 64, 618, 19, "#ffffff", "left", 800);
     ctx.fillStyle = "#334155"; rr(64, 636, 560, 14, 7); ctx.fill();
     ctx.fillStyle = "#f59e0b"; rr(64, 636, 560 * Math.min(1, sweep), 14, 7); ctx.fill();
     text(`speed ${dsp.toFixed(1)} m/s · rail on ice ${(G.end.railMetres[0] + G.end.railMetres[1]).toFixed(1)}m · rides ${G.end.railRides[0] + G.end.railRides[1]}`, 64, 663, 15.5, "#93c5fd", "left", 700);
     ctx.fillStyle = "#eff6ff"; rr(660, 596, 276, 78, 14); ctx.fill();
     ctx.strokeStyle = "#2563eb"; ctx.lineWidth = 2.5; rr(660, 596, 276, 78, 14); ctx.stroke();
     text("STOP SWEEPING", 678, 618, 17, "#1d4ed8", "left", 900);
-    text(`dies ~${Math.abs(stopNoSweep - HOUSE_X).toFixed(1)}m from button`, 678, 642, 16, "#0f172a", "left", 800);
+    text(`dies ~${Math.abs(stopNoSweep - HOUSE_X).toFixed(1)}m out`, 678, 642, 17, "#0f172a", "left", 800);
     text("rail ends here", 678, 663, 14.5, "#475569", "left", 700);
     ctx.fillStyle = "#fff7ed"; rr(950, 596, 286, 78, 14); ctx.fill();
     ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2.5; rr(950, 596, 286, 78, 14); ctx.stroke();
     text("KEEP SWEEPING", 968, 618, 17, "#b45309", "left", 900);
-    text(stopSweep > 26.4 ? "flies through the house — out" : `carries to ~${Math.abs(stopSweep - HOUSE_X).toFixed(1)}m from button`, 968, 642, 16, "#0f172a", "left", 800);
+    text(stopSweep > 26.4 ? "through the house — out" : `carries to ~${Math.abs(stopSweep - HOUSE_X).toFixed(1)}m out`, 968, 642, 17, "#0f172a", "left", 800);
     text(`${teamName(1 - G.turn)} throws next — on this lane`, 968, 663, 14.5, "#92400e", "left", 800);
   }
   if (G.messageT > 0 && G.message) {
@@ -582,9 +684,9 @@ function drawMenu() {
   for (const [r, c] of [[150, "#2563eb"], [100, "#ffffff"], [52, "#dc2626"], [18, "#ffffff"]]) {
     ctx.fillStyle = c; ctx.beginPath(); ctx.arc(1052, 318, r, 0, 7); ctx.fill();
   }
-  drawStone({ team: 0, x: invX(1052), y: invY(318) }, 26);
-  drawStone({ team: 1, x: invX(960), y: invY(430) }, 26);
-  drawStone({ team: 0, x: invX(760), y: invY(520) }, 26);
+  drawStone({ team: 0, x: invX(1052), y: invY(1052, 318) }, 26);
+  drawStone({ team: 1, x: invX(960), y: invY(960, 430) }, 26);
+  drawStone({ team: 0, x: invX(760), y: invY(760, 520) }, 26);
   text("TRACKLAYER", 70, 108, 92, "#ffffff", "left", 900);
   text("Every sweep lays a slick rail the next stones ride.", 74, 168, 30, "#fde68a", "left", 800);
   text("Paint a lane to the button for your next stone — then watch your rival ride it home.", 74, 206, 22, "#e0f2fe", "left", 600);
@@ -601,7 +703,11 @@ function drawMenu() {
 }
 
 function drawLadder() {
-  ctx.fillStyle = "#0f2a4a"; ctx.fillRect(0, 0, W, H);
+  const lg = ctx.createLinearGradient(0, 0, W, H);
+  lg.addColorStop(0, "#0f2a4a"); lg.addColorStop(1, "#1d4a6b");
+  ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(251,191,36,0.5)"; ctx.lineWidth = 10; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(30, 700); ctx.bezierCurveTo(420, 620, 860, 700, 1250, 600); ctx.stroke();
   text("THE LADDER — 12 SKIPS, 6 SHEETS", 56, 54, 40, "#ffffff", "left", 900);
   text(`Beat a skip to unlock the next · end-medals ${Object.keys(save.endMedals).length}/${END_MEDALS.length} · trick stars ${Object.values(save.trickStars).reduce((a, b) => a + b, 0)}/${TRICK_STARS_TOTAL}`, 58, 94, 20, "#bae6fd", "left", 600);
   RIVALS.forEach((r, i) => {
@@ -609,13 +715,14 @@ function drawLadder() {
     const x = 56 + col * 404, y = 128 + row * 128;
     const locked = i > save.unlocked;
     ctx.fillStyle = locked ? "#1e293b" : "#ffffff"; rr(x, y, 384, 112, 16); ctx.fill();
+    ctx.fillStyle = SHEETS[i % SHEETS.length].trim; rr(x, y, 384, 10, 5); ctx.fill();
     ctx.fillStyle = r.hue; ctx.beginPath(); ctx.arc(x + 42, y + 42, 26, 0, 7); ctx.fill();
     text(String(i + 1), x + 42, y + 43, 24, "#0f172a", "center", 900);
-    text(locked ? "🔒 " + r.name : r.name, x + 82, y + 32, 23, locked ? "#94a3b8" : "#0f172a", "left", 900);
+    text(locked ? "🔒 " + r.name : r.name, x + 82, y + 32, r.name.length > 14 ? 20 : 23, locked ? "#94a3b8" : "#0f172a", "left", 900);
     text(`${r.club} · ${r.style} · acc ${Math.round(r.acc * 100)}%`, x + 82, y + 60, 15, locked ? "#64748b" : "#475569", "left", 700);
     text(`Sheet: ${SHEETS[i % SHEETS.length].name} · sweep ${Math.round(r.sweep * 100)}%`, x + 82, y + 84, 15, locked ? "#64748b" : "#b45309", "left", 700);
     const medals = [1,2,3,4,5,6].map((e) => save.endMedals[`${i}-${e}`] ? "🏅" : "○").join(" ");
-    text(medals, x + 384 - 12, y + 30, 16, "#f59e0b", "right", 800);
+    text(medals, x + 384 - 14, y + 88, 15, "#f59e0b", "right", 800);
     if (!locked) G.buttons.push({ x, y, w: 384, h: 112, fn: () => startMatch("ladder", i) });
   });
   button(56, 640, 220, 52, "← MENU", () => { G.screen = "menu"; });
@@ -673,6 +780,26 @@ function setupShot(name) {
     for (let t = 0; t < 20; t++) save.trickStars[t] = 2 + (t % 2);
     G.screen = "ladder"; return;
   }
+  if (name === "play") {
+    // A different match entirely: End 2 vs Kofi Mensah on the Aurora sheet,
+    // aim phase, a low rail already painted — never the cover's state.
+    startMatch("ladder", 9);
+    G.scores = [1, 2]; G.endNum = 2; G.hammer = 1;
+    G.endScores = [{ end: 1, team: 1, points: 2, rail: [9.4, 12.7], rides: [1, 2] },
+                   { end: 2, team: 0, points: 1, rail: [7.1, 5.9], rides: [0, 1] }].slice(0, 1);
+    const putP = (team, x, y) => G.end.stones.push({ team, x, y, vx: 0, vy: 0, spin: 0 });
+    for (let i = 0; i <= 30; i++) {
+      const t = i / 30, x = 13.5 + t * 9.5, y = -0.9 + Math.sin(t * 2.1) * 0.55;
+      G.end.rails.push({ x, y, dx: 0.97, dy: Math.cos(t * 2.1) * 0.18, team: 1, strength: 1 });
+    }
+    G.end.railMetres = [6.8, 11.4]; G.end.railRides = [0, 1];
+    G.end.thrown = [2, 3];
+    putP(1, 23.85, 0.35); putP(0, 24.9, -0.95); putP(1, 20.4, 0.55); putP(0, 21.9, -1.35); putP(1, 22.6, 1.5);
+    G.turn = 0; G.phase = "aim";
+    G.aim = { angle: -0.04, power: 5.9, spin: 1 };
+    say("End 2: Mensah sitting 1, his rail runs across. Ride it — or paint your own?");
+    return;
+  }
   startMatch("ladder", 7); // Bruno Hale, the rail builder
   G.scores = [4, 3]; G.endNum = 5; G.hammer = 0;
   G.endScores = [
@@ -703,18 +830,16 @@ function setupShot(name) {
     return;
   }
   put(1, 24.15, -0.25); put(0, 24.75, 0.72); put(1, 23.15, 1.05); put(0, 20.7, -0.55); put(1, 21.6, 0.85);
-  if (name === "play") {
-    G.turn = 0; G.phase = "aim";
-    G.aim = { angle: -0.02, power: 6.1, spin: -1 };
-    say("End 5: Hale sitting 1. Draw around the guard — or ride your own rail in?");
-    return;
-  }
   // cover: stone mid-ride on the rail, brush down, decision on screen
   G.turn = 0;
   const s = { team: 0, x: 19.4, y: 0.62, vx: 2.6, vy: -0.35, spin: -1, onRail: true };
   G.end.stones.push(s); G.delivered = s; G.phase = "sliding"; G.sweepLevel = 0.9; G.slideT = 2.4;
   G.sweepFn = () => 0.9;
-  say("RIDING THE RAIL — painted in end 5, still carrying. Hale throws next… on your lane.");
+  for (let i = 0; i <= 26; i++) {
+    const t = i / 26, x = 14.6 + t * 4.8;
+    G.trail.push({ x, y: Math.sin(((x - 12) / 11.6) * 2.4) * 1.05 * (1 - ((x - 12) / 11.6) * 0.75) });
+  }
+  say("RIDING THE RAIL — Hale throws next, on your lane.");
 }
 
 // ---------- input ----------
@@ -728,7 +853,7 @@ canvas.addEventListener("pointermove", (e) => {
   G.mouse.speed = Math.hypot(p.x - G.mouse.lastX, p.y - G.mouse.lastY) * 6;
   G.mouse.lastX = p.x; G.mouse.lastY = p.y; G.mouse.x = p.x; G.mouse.y = p.y;
   if (G.drag && G.phase === "aim" && isHumanTurn()) {
-    const dx = invX(p.x) - HACK_X, dy = invY(p.y);
+    const dx = invX(p.x) - HACK_X, dy = invY(p.x, p.y);
     G.aim.angle = Math.max(-0.16, Math.min(0.16, Math.atan2(dy, Math.max(2, dx))));
     G.aim.power = Math.max(3.4, Math.min(8.0, 3.4 + Math.hypot(p.x - G.drag.x, p.y - G.drag.y) / 95));
     G.prediction = null; G.forecast = null;
