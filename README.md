@@ -15,10 +15,10 @@ short but safe; don't sweep and there is no lane at all. The aim screen
 forecasts both choices with the real engine — rest spot, button distance,
 and the metres of rail you would hand the next thrower.
 
-12 rival skips on a ladder (each with a style, accuracy and sweep skill — the
-AI simulates candidate draws, guards, takeouts and rail-rides and prices the
-lane it would hand you), 6 sheets with different ice, 36 trick shots (108 stars), 72 end-medals, 8 stone
-sets, quick match and 2-player local. Broadcast-perspective sheet (hack far, house near and large), crowd stands, generated audio, no network, no build step.
+24 rival skips on a paged ladder in 4 cups (each with a style, accuracy and
+sweep skill — the AI simulates candidate draws, guards, takeouts and
+rail-rides and prices the lane it would hand you), 12 sheets with different
+ice, 72 trick shots (216 stars), 144 end-medals, 16 stone sets, quick match and 2-player local. Broadcast-perspective sheet (hack far, house near and large), crowd stands, generated audio, no network, no build step.
 
 ## Run it
 
@@ -27,7 +27,7 @@ node serve.ts
 # open http://localhost:8080
 ```
 
-Playtest (full AI-vs-AI matches on all 6 sheets, rail proof, scoring):
+Playtest (full AI-vs-AI matches on all 12 sheets, rail proof, scoring):
 
 ```sh
 node tests/simulate.mjs

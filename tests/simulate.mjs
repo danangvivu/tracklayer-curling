@@ -1,15 +1,23 @@
 // Playtest: full AI-vs-AI matches, rail mechanic proof, scoring, content counts.
 import assert from "node:assert";
-import { RIVALS, SHEETS, STONE_SETS, TRICK_SHOTS } from "../game/src/data.js";
+import { RIVALS, CUPS, SHEETS, STONE_SETS, TRICK_SHOTS, END_MEDALS, TRICK_STARS_TOTAL } from "../game/src/data.js";
 import {
   newEnd, deliver, scoreEnd, aiChoose, mulberry, HOUSE_X, distToButton,
 } from "../game/src/engine.js";
 
-assert.equal(RIVALS.length, 12, "12 skips");
-assert.equal(SHEETS.length, 6, "6 sheets");
-assert.equal(TRICK_SHOTS.length, 36, "36 trick shots");
-assert.equal(STONE_SETS.length, 8, "8 stone sets");
-console.log("content counts OK: 12 skips, 6 sheets, 36 tricks, 8 stone sets");
+assert.equal(RIVALS.length, 24, "24 skips");
+assert.equal(CUPS.length, 4, "4 cups");
+assert.ok(CUPS.every((c) => c.skips.length === 6), "6 skips per cup");
+assert.equal(new Set(RIVALS.map((r) => r.name)).size, 24, "unique skip names");
+assert.ok(RIVALS.every((r, i) => i === 0 || RIVALS[i - 1].acc <= r.acc), "ladder sorted by accuracy");
+assert.equal(RIVALS.at(-1).name, "The Trackmaster", "Trackmaster last");
+assert.equal(SHEETS.length, 12, "12 sheets");
+assert.equal(TRICK_SHOTS.length, 72, "72 trick shots");
+assert.equal(new Set(TRICK_SHOTS.map((t) => t.name)).size, 72, "unique trick names");
+assert.equal(STONE_SETS.length, 16, "16 stone sets");
+assert.equal(END_MEDALS.length, 144, "144 end-medals");
+assert.equal(TRICK_STARS_TOTAL, 216, "216 trick stars");
+console.log("content counts OK: 24 skips, 4 cups, 12 sheets, 72 tricks, 216 stars, 144 medals, 16 stone sets");
 
 // 1) Sweeping carries AND lays a rail; the next stone rides it further.
 {
