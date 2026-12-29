@@ -11,11 +11,13 @@ it paints a glowing rail along its path that persists for the whole end and
 belongs to nobody. Any later stone crossing the rail is pulled along the lane
 and carried further — your next stone, and your rival's. Sweep hard early and
 you build your opponent a motorway to the button; sweep late and the lane is
-short but safe; don't sweep and there is no lane at all.
+short but safe; don't sweep and there is no lane at all. The aim screen
+forecasts both choices with the real engine — rest spot, button distance,
+and the metres of rail you would hand the next thrower.
 
 12 rival skips on a ladder (each with a style, accuracy and sweep skill — the
 AI simulates candidate draws, guards, takeouts and rail-rides and prices the
-lane it would hand you), 6 sheets with different ice, 36 trick shots, 8 stone
+lane it would hand you), 6 sheets with different ice, 36 trick shots (108 stars), 72 end-medals, 8 stone
 sets, quick match and 2-player local. Generated audio, no network, no build step.
 
 ## Run it

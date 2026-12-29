@@ -73,4 +73,10 @@ export function trickShot(i) {
 
 export const TRICK_SHOTS = TRICK_NAMES.map((_, i) => trickShot(i));
 
-export const SCALE_STRIP = "12 SKIPS · 6 SHEETS · 36 TRICK SHOTS · 8 STONE SETS · RAILS PERSIST ALL END";
+// 72 end-medals: win each of the 6 ends against each of the 12 skips.
+// 108 trick stars: 3 stars on each of the 36 trick shots.
+export const END_MEDALS = RIVALS.flatMap((r, ri) =>
+  [1, 2, 3, 4, 5, 6].map((end) => ({ id: `${ri}-${end}`, rival: r.name, end, label: `Win end ${end} vs ${r.name}` })));
+export const TRICK_STARS_TOTAL = TRICK_SHOTS.length * 3;
+
+export const SCALE_STRIP = "12 SKIPS · 6 SHEETS · 36 TRICK SHOTS · 108 STARS · 72 END-MEDALS · 8 STONE SETS";

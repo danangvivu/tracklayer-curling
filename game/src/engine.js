@@ -270,3 +270,24 @@ export function mulberry(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// Forecast the two sweep choices for the aim decision cards: throw the same
+// stone on a clone with no sweeping and with hard sweeping, and report where
+// each rests, how far it finishes from the button, who would sit, and how
+// many metres of rail the hard sweep hands to the next thrower.
+export function forecastSweepChoice(end, sheet, team, angle, power, spin) {
+  const run = (sweep) => {
+    const sim = cloneEnd(end);
+    const before = sim.railMetres[team];
+    const { stone } = deliver(sim, sheet, team, angle, power, spin, (t, st) => (st.x > 14 ? sweep : 0));
+    const sc = scoreEnd(sim);
+    return {
+      rest: { x: stone.x, y: stone.y, out: !!stone.out },
+      buttonDist: distToButton(stone),
+      railLaid: sim.railMetres[team] - before,
+      sittingTeam: sc.team, sittingPoints: sc.points,
+    };
+  };
+  const noSweep = run(0), sweepHard = run(0.9);
+  return { noSweep, sweepHard, carry: sweepHard.rest.x - noSweep.rest.x };
+}
